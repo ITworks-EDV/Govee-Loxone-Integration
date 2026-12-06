@@ -96,9 +96,48 @@ Set-ExecutionPolicy -Scope Process Bypass
 
 > Den API-Key niemals ins Repository oder in Skripte einchecken.
 
-## Alternativer Weg: Cloud-Szenen über LoxBerry
+## Alternativer Weg: Cloud-Szenen direkt aus Loxone (Miniserver Gen 2)
 
-Ein **zweiter, eigenständiger Weg** neben den LAN-Skripten: Er nutzt die Govee-Cloud und kann damit die animierten Szenen der Govee-App auslösen. Da PicoC kein HTTPS kann, übernimmt der LoxBerry die Anfrage: [`loxberry/govee-cloud.php`](loxberry/govee-cloud.php). Die PicoC-Skripte oben bleiben davon unberührt.
+Ein **zweiter, eigenständiger Weg** neben den LAN-Skripten: Er nutzt die offizielle Govee-Cloud und kann damit die animierten Szenen der Govee-App auslösen. Der **Miniserver Gen 2** sendet die HTTPS-Anfrage selbst – ohne LoxBerry. Die PicoC-Skripte oben bleiben davon unberührt.
+
+**1. Befehle erzeugen** – mit dem PowerShell-Skript (API-Key siehe oben):
+
+```powershell
+.\Govee-Cloud.ps1 -ApiKey <KEY> -Geraete                           # Device-ID ermitteln
+.\Govee-Cloud.ps1 -ApiKey <KEY> -Device "<Device-ID>" -Liste       # erzeugt Govee-<SKU>-Cloud-Loxone-Bodies.txt
+```
+
+Die TXT-Datei enthält pro Szene eine fertige JSON-Zeile (den HTTP-Body).
+
+**2. Virtueller Ausgang** „Govee Cloud“
+
+| Feld | Wert |
+|---|---|
+| Adresse | `https://openapi.api.govee.com` |
+
+**3. Pro Szene ein „Virtueller Ausgang Befehl“**, z. B. „Govee Abendrot“
+
+| Feld | Wert |
+|---|---|
+| Befehl bei EIN | `/router/api/v1/device/control` |
+| HTTP-Methode bei EIN | `POST` |
+| HTTP-Header bei EIN | `Govee-API-Key: <KEY>\r\nContent-Type: application/json` |
+| HTTP-Body bei EIN | die Zeile der Szene aus der TXT-Datei, z. B. `{"requestId":"lox","payload":{"sku":"H1630","device":"<Device-ID>","capability":{"type":"devices.capabilities.dynamic_scene","instance":"lightScene","value":{…}}}}` |
+| Als Digitalausgang verwenden | ✔ |
+
+**4. Auswählen**
+- In der **Lichtsteuerung** pro Szene einen Lichtkreis vom Typ **Schalter** anlegen und mit dem Szenenbefehl verbinden; in der Stimmung den passenden Lichtkreis einschalten.
+- Alternativ ein **Radiotasten**-Baustein: jeder Ausgang auf einen Szenenbefehl.
+
+Optional ein zusätzlicher Befehl zum Einschalten (gleiche Felder, anderer Body):
+`{"requestId":"lox","payload":{"sku":"<SKU>","device":"<Device-ID>","capability":{"type":"devices.capabilities.on_off","instance":"powerSwitch","value":1}}}`
+
+> Der API-Key steht bei diesem Weg in der Loxone-Konfiguration. Govee begrenzt die Anfragen pro Tag – für Szenenwechsel per Stimmung ist das unkritisch.
+
+## Alternativer Weg: Cloud-Szenen über LoxBerry (Gen 1 und Gen 2)
+
+
+Gleiche Idee wie oben, aber der LoxBerry sendet die HTTPS-Anfrage – nötig beim **Miniserver Gen 1**, und praktisch, wenn man alle Szenen über **einen** Dimmer-Lichtkreis wählen möchte. Der API-Key steht dann nur auf dem LoxBerry: [`loxberry/govee-cloud.php`](loxberry/govee-cloud.php). Die PicoC-Skripte oben bleiben davon unberührt.
 
 1. `govee-cloud.php` nach `/opt/loxberry/webfrontend/html/govee/govee-cloud.php` kopieren und oben den **API-Key** eintragen.
 2. Szenenliste im Browser ansehen: `http://<loxberry>/govee/govee-cloud.php?device=<Device-ID>&liste=1`
