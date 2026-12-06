@@ -84,6 +84,18 @@ Set-ExecutionPolicy -Scope Process Bypass
 .\Govee-Szenen.ps1 -Sku H60B3 -Ip <IP> -Liste                  # Szenenliste von Govee holen
 ```
 
+### Govee-Cloud (optional)
+
+[`tools/Govee-Cloud.ps1`](tools/Govee-Cloud.ps1) nutzt die offizielle Govee Platform API, um auch die animierten Szenen der Govee-App auszulösen (noch nicht an allen Lampen getestet). Dafür wird ein persönlicher API-Key benötigt (Govee Home App → Profil → Einstellungen → „Apply for API Key“).
+
+```powershell
+.\Govee-Cloud.ps1 -ApiKey <KEY> -Geraete                       # Geräte und Device-IDs anzeigen
+.\Govee-Cloud.ps1 -ApiKey <KEY> -Device "<Device-ID>" -Sku H1630 -Liste
+.\Govee-Cloud.ps1 -ApiKey <KEY> -Device "<Device-ID>" -Sku H1630 -Szene "Abendrot"
+```
+
+> Den API-Key niemals ins Repository oder in Skripte einchecken.
+
 ## Screenshots
 
 Beispielaufbau in der Loxone Config: Lichtsteuerung mit den passenden Lichtkreis-Typen, direkt mit dem Programmbaustein verbunden.
