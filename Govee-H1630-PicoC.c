@@ -19,6 +19,9 @@
                         (1-5 % -> 1, 6-10 % -> 2 ...)
    I3 = Szenenhelligkeit 1..100 (0 = 100 %)
    I4 = Farbwechsel     0 = stehende Farben, 1..100 = Farben wandern (100 = schnell)
+   I5 = Cloud-Szene     optional: denselben Lichtkreis wie fuer govee-cloud.php anschliessen.
+                        > 0 = Cloud-Szene laeuft, das Skript sendet nichts.
+                        Zurueck auf 0 = Zustand von I1..I4 wird wiederhergestellt.
  Ausgaenge (im Baustein per + hinzufuegen):
    Txt1 = zuletzt gesendeter Befehl
    Txt2 = Status
@@ -250,7 +253,7 @@ int SzeneNr(int v) {
 
 int last1; int lastHell; int lastSpeed;
 int szene; int candS; int candCount;
-int k; int phase; int stepMs; int tick; int cur; int dirty;
+int k; int phase; int stepMs; int tick; int cur; int dirty; int cloud;
 
 setoutputtext(1, "Start");
 InitSzenen();
@@ -260,9 +263,23 @@ setoutputtext(1, status);
 
 last1 = -1; szene = 0; candS = -1; candCount = 0;
 lastHell = ReadIn(2); lastSpeed = ReadIn(3);
-k = 0; phase = 0; tick = 0; dirty = 0;
+k = 0; phase = 0; tick = 0; dirty = 0; cloud = 0;
 
 while (1) {
+    /* I5 Cloud-Szene: solange aktiv, nichts senden */
+    cur = ReadIn(4);
+    if (cur > 0 && cloud == 0) {
+        cloud = 1;
+        setoutputtext(1, "Cloud-Szene aktiv");
+        if (szene > 0) { StreamOff(); szene = 0; }
+    }
+    if (cur <= 0 && cloud == 1) {
+        cloud = 0;
+        setoutputtext(1, "Cloud-Szene beendet");
+        last1 = -1; szene = 0; candS = -1; candCount = 0;   /* alles neu senden */
+    }
+    if (cloud == 1) { sleep(LOOP_MS); continue; }
+
     /* I1 Laterne */
     cur = ReadIn(0);
     if (cur != last1) {

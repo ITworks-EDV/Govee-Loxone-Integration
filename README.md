@@ -39,6 +39,7 @@ Mit `#define LOOP_MS 200` lässt sich der Takt der Hauptschleife einstellen (100
 | I3 | Lumitech DMX | Deckenfluter, RGB oder Weiß |
 | I4 | Dimmer | Seitenmuster in 10er-Schritten (0 % = aus) |
 | I5 | Dimmer | Helligkeit des Musters |
+| I6 | Dimmer | optional: Cloud-Szene aktiv (siehe „Cloud-Szenen in Loxone“) |
 
 **Muster (I4):** 10 % Regenbogen · 20 % Sonnenuntergang · 30 % Eis · 40 % Wald · 50 % Feuer · 60 % Ozean · 70 % Polarlicht · 80 % Pastell · 90 % Romantik · 100 % Weihnachten
 
@@ -54,6 +55,7 @@ Eigene Muster: in `InitMuster()` je Segment `M(Muster, Segment 1..8, R, G, B)`.
 | I2 | Dimmer | Farbszene in 5er-Schritten (0 % = aus, zurück zu I1) |
 | I3 | Dimmer | Helligkeit der Szene |
 | I4 | Dimmer | Farbwechsel: 0 % = Farben stehen, 1–100 % = Farben wandern (100 = schnell) |
+| I5 | Dimmer | optional: Cloud-Szene aktiv (siehe „Cloud-Szenen in Loxone“) |
 
 **Farbszenen (I2):**
 
@@ -95,6 +97,19 @@ Set-ExecutionPolicy -Scope Process Bypass
 ```
 
 > Den API-Key niemals ins Repository oder in Skripte einchecken.
+
+## Cloud-Szenen in Loxone (über LoxBerry)
+
+Die animierten Szenen der Govee-App gibt es nur über die Cloud (HTTPS). Das kann PicoC nicht, deshalb übernimmt der LoxBerry die Anfrage: [`loxberry/govee-cloud.php`](loxberry/govee-cloud.php).
+
+1. `govee-cloud.php` nach `/opt/loxberry/webfrontend/html/govee/govee-cloud.php` kopieren und oben den **API-Key** eintragen.
+2. Szenenliste im Browser ansehen: `http://<loxberry>/govee/govee-cloud.php?device=<Device-ID>&liste=1`
+3. Optional in `$SZENEN` die Wunschszenen in der gewünschten Reihenfolge eintragen (sonst gilt die Reihenfolge der Liste).
+4. In Loxone einen **Virtuellen Ausgang** `http://<loxberry>` mit einem **Virtueller Ausgang Befehl** anlegen (kein Digitalausgang):
+   `/govee/govee-cloud.php?device=<Device-ID>&v=<v>`
+5. In der Lichtsteuerung einen Lichtkreis **„App-Szene“ (Dimmer)** anlegen und mit diesem Befehl **und** mit dem Cloud-Eingang des PicoC-Bausteins verbinden (H1630: **I5**, H60B3: **I6**).
+
+Werte: 0 % = keine Cloud-Szene, sonst 5er-Schritte (5 % = Szene 1, 10 % = Szene 2, …). Solange eine Cloud-Szene läuft, sendet der PicoC-Baustein nichts; geht der Lichtkreis zurück auf 0, stellt er den Zustand der übrigen Lichtkreise wieder her.
 
 ## Screenshots
 

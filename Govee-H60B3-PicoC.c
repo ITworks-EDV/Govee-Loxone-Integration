@@ -13,6 +13,9 @@
                         100 % Weihnachten
                         (1-10 % -> 1, 11-20 % -> 2 ...)
    I5 = Musterhelligkeit 1..100 (0 = 70 %)
+   I6 = Cloud-Szene     optional: denselben Lichtkreis wie fuer govee-cloud.php anschliessen.
+                        > 0 = Cloud-Szene laeuft, das Skript sendet nichts.
+                        Zurueck auf 0 = Zustand von I1..I5 wird wiederhergestellt.
  Ausgaenge (fuer die Fehlersuche, im Baustein per + hinzufuegen):
    Txt1 = zuletzt gesendeter Befehl
    Txt2 = Status (Start, letzte Eingangsaenderung, UDP-Fehler)
@@ -260,6 +263,7 @@ int last[5];
 int cur;
 int candM;
 int candCount;
+int cloud;
 int i;
 
 setoutputtext(1, "Start 1");
@@ -271,9 +275,20 @@ setoutputtext(1, status);
 
 for (i = 0; i < 4; i++) zoneOn[i] = 1;
 for (i = 0; i < 5; i++) last[i] = -1;          /* beim Start aktuellen Zustand einmal senden */
-candM = -1; candCount = 0;
+candM = -1; candCount = 0; cloud = 0;
 
 while (1) {
+    cur = ReadIn(5);                                /* I6 Cloud-Szene */
+    if (cur > 0 && cloud == 0) { cloud = 1; setoutputtext(1, "Cloud-Szene aktiv"); }
+    if (cur <= 0 && cloud == 1) {
+        cloud = 0;
+        setoutputtext(1, "Cloud-Szene beendet");
+        for (i = 0; i < 4; i++) zoneOn[i] = 1;
+        for (i = 0; i < 5; i++) last[i] = -1;      /* alles neu senden */
+        candM = -1; candCount = 0;
+    }
+    if (cloud == 1) { sleep(LOOP_MS); continue; }
+
     cur = ReadIn(0);                                /* I1 unten */
     if (cur != last[0]) {
         last[0] = cur;
