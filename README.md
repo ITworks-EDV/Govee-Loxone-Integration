@@ -90,8 +90,8 @@ Set-ExecutionPolicy -Scope Process Bypass
 
 ```powershell
 .\Govee-Cloud.ps1 -ApiKey <KEY> -Geraete                       # Geräte und Device-IDs anzeigen
-.\Govee-Cloud.ps1 -ApiKey <KEY> -Device "<Device-ID>" -Sku H1630 -Liste
-.\Govee-Cloud.ps1 -ApiKey <KEY> -Device "<Device-ID>" -Sku H1630 -Szene "Abendrot"
+.\Govee-Cloud.ps1 -ApiKey <KEY> -Device "<Device-ID>" -Liste           # Modell wird automatisch erkannt
+.\Govee-Cloud.ps1 -ApiKey <KEY> -Device "<Device-ID>" -Szene "Abendrot"
 ```
 
 > Den API-Key niemals ins Repository oder in Skripte einchecken.
