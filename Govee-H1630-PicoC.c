@@ -198,17 +198,36 @@ int Decode(int v) {
     return 2;
 }
 
-/* Laterne einfarbig / weiss nach I1 */
+/* Laterne einfarbig / weiss nach I1.
+   Reihenfolge Farbe -> Ein -> Helligkeit: so geht die Lampe direkt in die Farbe,
+   statt kurz ihr zuletzt gespeichertes Licht zu zeigen. */
 void ApplyMain(int v) {
     int t;
     t = Decode(v);
     if (t == 0) { Turn(0); return; }
-    Turn(1);
-    sleep(150);
     if (t == 1) ColorWC(255, 255, 255, dk);
     else        ColorWC(dr, dg, db, 0);
-    sleep(150);
+    sleep(100);
+    Turn(1);
+    sleep(100);
     Brightness(dpct);
+}
+
+/* Stream-Modus betreten, ohne vorher weiss aufzublitzen:
+   erst die erste Szenenfarbe setzen, dann Ein, Helligkeit 100, Stream an */
+void EnterStream(int sz, int hell) {
+    int o;
+    if (hell < 1) hell = 100;
+    if (hell > 100) hell = 100;
+    o = (sz - 1) * 12;
+    ColorWC(PAL[o] * hell / 100, PAL[o + 1] * hell / 100, PAL[o + 2] * hell / 100, 0);
+    sleep(100);
+    Turn(1);
+    sleep(100);
+    Brightness(100);
+    sleep(150);
+    StreamOn();
+    sleep(250);
 }
 
 /* Szenen-Bild senden: Farben um k weitergedreht, t = 0..255 Ueberblendung zur naechsten Stellung */
@@ -263,32 +282,32 @@ lastHell = ReadIn(2); lastSpeed = ReadIn(3);
 k = 0; phase = 0; tick = 0; dirty = 0;
 
 while (1) {
-    /* I1 Laterne */
-    cur = ReadIn(0);
-    if (cur != last1) {
-        last1 = cur;
-        sprintf(status, "I1 laterne = %d", cur); setoutputtext(1, status);
-        if (szene == 0) ApplyMain(cur);
-    }
-
-    /* I2 Farbszene (erst nach 0,5 s Ruhe) */
+    /* I2 Farbszene (erst nach 0,5 s Ruhe) - vor I1, damit eine gewaehlte Szene Vorrang hat */
     cur = SzeneNr(ReadIn(1));
     if (cur != candS) { candS = cur; candCount = 0; }
     else if (candCount < 500 / LOOP_MS) candCount++;
     if (candCount >= 500 / LOOP_MS && cur != szene) {
         sprintf(status, "I2 szene = %d", cur); setoutputtext(1, status);
         if (cur > 0) {
-            if (szene == 0) {                       /* Stream-Modus betreten */
-                Turn(1); sleep(200);
-                Brightness(100); sleep(200);
-                StreamOn(); sleep(250);
-            }
+            if (szene == 0) EnterStream(cur, lastHell);   /* Stream-Modus betreten */
             szene = cur; k = 0; phase = 0; dirty = 1;
         } else {
             szene = 0;
-            StreamOff(); sleep(200);
-            ApplyMain(last1);
+            if (last1 <= 0) {
+                Turn(0);                            /* direkt aus, ohne Umweg ueber Normallicht */
+            } else {
+                StreamOff();
+                ApplyMain(last1);                   /* direkt in die Farbe von I1 */
+            }
         }
+    }
+
+    /* I1 Laterne - nur wenn keine Szene laeuft oder gerade gewaehlt wird */
+    cur = ReadIn(0);
+    if (cur != last1) {
+        last1 = cur;
+        sprintf(status, "I1 laterne = %d", cur); setoutputtext(1, status);
+        if (szene == 0 && candS == 0) ApplyMain(cur);
     }
 
     /* I3 Helligkeit, I4 Farbwechsel */
