@@ -52,7 +52,7 @@ Eigene Muster: in `InitMuster()` je Segment `M(Muster, Segment 1..8, R, G, B)`.
 |---|---|---|
 | I1 | Lumitech DMX | Laterne einfarbig oder Weiß |
 | I2 | Dimmer | Farbszene in 5er-Schritten (0 % = aus, zurück zu I1) |
-| I3 | Dimmer | Helligkeit der Szene |
+| I3 | Dimmer | Helligkeit der Szene (0 % = dunkel; ist beim Einschalten nichts eingestellt, gilt 100 %) |
 | I4 | Dimmer | Farbwechsel: 0 % = Farben stehen, 1–100 % = Farben wandern (100 = schnell) |
 
 **Farbszenen (I2):**
@@ -68,6 +68,23 @@ Eigene Muster: in `InitMuster()` je Segment `M(Muster, Segment 1..8, R, G, B)`.
 Eigene Szenen: in `InitSzenen()` je Farbe `P(Szene, Farbe 1..4, R, G, B)`.
 
 Die Farbszenen nutzen den Stream-Modus der Lampe (4 Bereiche). Die animierten Szenen der Govee-App lassen sich bei der H1630 über LAN nicht abrufen – die Farbszenen hier sind statische bzw. selbst animierte Nachbildungen.
+
+**Blenden und Übergänge**
+
+- Kleine Helligkeitsänderungen folgen direkt der Lichtsteuerung (z. B. wenn sie selbst dimmt).
+- Große Sprünge (Ein/Aus, Stimmungswechsel mit deutlich anderer Helligkeit) blendet das Skript selbst weich über.
+- Eine Farbszene wird erst übernommen, wenn der Szenen-Dimmer eine halbe Sekunde stillsteht – blendet die Lichtsteuerung ihn hoch oder herunter, werden keine Zwischenszenen gezeigt.
+- Beim Einschalten geht die Laterne sehr dunkel in der Mischfarbe der Szene an, wechselt in den Stream-Modus und blendet dann hoch. Ein kurzes Schwarz beim Wechsel in den Stream-Modus kommt von der Lampe selbst.
+
+Einstellbar oben im Skript:
+
+| Parameter | Standard | Bedeutung |
+|---|---|---|
+| `FADE_MS` | 1000 | Dauer des Blendens in ms |
+| `FADE_STEPS` | 15 | Zwischenschritte beim Blenden einer Farbszene |
+| `FADE_STEPS_W` | 10 | Zwischenschritte beim Blenden von Farbe/Weiß |
+| `SPRUNG` | 10 | ab dieser Änderung (Prozent) blendet das Skript selbst |
+| `FAST_MS` | 50 | Takt, solange sich Werte der Lichtsteuerung ändern |
 
 ---
 

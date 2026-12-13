@@ -17,7 +17,8 @@
                          85 % Tropen           90 % Neon
                          95 % Gemuetlich      100 % Weihnachten
                         (1-5 % -> 1, 6-10 % -> 2 ...)
-   I3 = Szenenhelligkeit 1..100 (0 = 100 %)
+   I3 = Szenenhelligkeit 0..100 (folgt direkt der Lichtsteuerung; 0 = dunkel.
+                        Ist beim Einschalten einer Szene nichts eingestellt (0), gilt 100 %)
    I4 = Farbwechsel     0 = stehende Farben, 1..100 = Farben wandern (100 = schnell)
  Ausgaenge (im Baustein per + hinzufuegen):
    Txt1 = zuletzt gesendeter Befehl
@@ -26,6 +27,12 @@
 
  Farbszenen laufen im Stream-Modus ("razer") der Lampe: SLOTS Bereiche,
  jeder bekommt eine der 4 Farben der Szene.
+
+ Blenden:
+   - Kleine Aenderungen der Helligkeit (I1, I3) folgen direkt der Lichtsteuerung,
+     z. B. wenn sie selbst langsam dimmt.
+   - Grosse Spruenge (mehr als SPRUNG Prozent auf einmal, z. B. Ein/Aus) blendet
+     das Skript selbst weich ueber (FADE_MS).
  ******************************************************************
 */
 
@@ -33,6 +40,13 @@ char *IP_ADDRESS = "192.168.0.10";
 
 #define SLOTS 4            /* Anzahl Bereiche im Stream-Modus (Lantern: 4) */
 #define SZENEN 20
+#define FADE_MS 1000       /* Dauer fuer Ein-/Ausblenden und grosse Helligkeitsspruenge in ms */
+#define FADE_STEPS 15      /* Zwischenschritte beim Blenden einer Farbszene */
+#define FADE_STEPS_W 10    /* Zwischenschritte beim Blenden von Farbe/Weiss */
+#define SPRUNG 10          /* ab dieser Aenderung (Prozent) blendet das Skript selbst */
+/* Hinweis: Jeder Schritt kostet im Miniserver zusaetzlich etwas Rechenzeit.
+   Dauert das Blenden spuerbar laenger als FADE_MS, die Schritte verringern. */
+#define FAST_MS 50         /* Takt, solange sich Werte der Lichtsteuerung aendern (folgt dem Blenden) */
 #define LOOP_MS 200        /* Takt der Hauptschleife in ms (100..500), alle Zeiten passen sich an */
 int PAL[240];              /* 20 Szenen x 4 Farben x R,G,B */
 
@@ -143,21 +157,30 @@ void ToB64(int n) {
     b64[j] = 0;
 }
 
-/* Razer-Paket: bytes[0..n-1] + XOR, senden */
-void SendRazer(int n, int show) {
+/* Razer-Paket: bytes[0..n-1] + XOR als JSON nach cmdBuf */
+void BuildRazer(int n) {
     int i; int x;
     x = 0;
     for (i = 0; i < n; i++) x = x ^ (bytes[i] & 255);
     bytes[n] = x;
     ToB64(n + 1);
     sprintf(cmdBuf, "{\"msg\":{\"cmd\":\"razer\",\"data\":{\"pt\":\"%s\"}}}", b64);
+}
+
+/* Razer-Paket bauen und senden */
+void SendRazer(int n, int show) {
+    BuildRazer(n);
     SendJson(cmdBuf, show);
 }
 
 void StreamOn()  { bytes[0] = 0xBB; bytes[1] = 0; bytes[2] = 1; bytes[3] = 0xB1; bytes[4] = 1; SendRazer(5, 1); }
 void StreamOff() { bytes[0] = 0xBB; bytes[1] = 0; bytes[2] = 1; bytes[3] = 0xB1; bytes[4] = 0; SendRazer(5, 1); }
 
+int lampOn;
+int lastPct;
+
 void Turn(int on) {
+    lampOn = on;
     sprintf(cmdBuf, "{\"msg\":{\"cmd\":\"turn\",\"data\":{\"value\":%d}}}", on);
     SendJson(cmdBuf, 1);
 }
@@ -165,6 +188,15 @@ void Turn(int on) {
 void Brightness(int pct) {
     sprintf(cmdBuf, "{\"msg\":{\"cmd\":\"brightness\",\"data\":{\"value\":%d}}}", pct);
     SendJson(cmdBuf, 1);
+}
+
+/* Ausschalten und dabei 1 % als gespeicherte Helligkeit hinterlassen:
+   die Lampe geht beim naechsten Einschalten mit dieser Helligkeit an.
+   Nur aufrufen, wenn die Lampe schon dunkel ist (sonst sieht man den Sprung). */
+void OffDark() {
+    Brightness(1);
+    sleep(100);
+    Turn(0);
 }
 
 void ColorWC(int r, int g, int b, int k) {
@@ -198,43 +230,42 @@ int Decode(int v) {
     return 2;
 }
 
-/* Laterne einfarbig / weiss nach I1.
-   Reihenfolge Farbe -> Ein -> Helligkeit: so geht die Lampe direkt in die Farbe,
-   statt kurz ihr zuletzt gespeichertes Licht zu zeigen. */
-void ApplyMain(int v) {
-    int t;
-    t = Decode(v);
-    if (t == 0) { Turn(0); return; }
-    if (t == 1) ColorWC(255, 255, 255, dk);
-    else        ColorWC(dr, dg, db, 0);
-    sleep(100);
-    Turn(1);
-    sleep(100);
-    Brightness(dpct);
+/* Blendkurve: Anteil i/n quadratisch auf 0..ziel (wirkt fuer das Auge gleichmaessig) */
+int Kurve(int ziel, int i, int n) {
+    return ziel * i * i / (n * n);
 }
 
-/* Stream-Modus betreten, ohne vorher weiss aufzublitzen:
-   erst die erste Szenenfarbe setzen, dann Ein, Helligkeit 100, Stream an */
+/* Stream-Modus betreten: Lampe sehr dunkel in der Mischfarbe der Szene einschalten
+   (5 % der Szenenhelligkeit), Helligkeit 100, dann Stream an. Das kurze Schwarz
+   beim Umschalten faellt so kaum auf; anschliessend blendet FadeScene die Szene hoch. */
 void EnterStream(int sz, int hell) {
-    int o;
-    if (hell < 1) hell = 100;
-    if (hell > 100) hell = 100;
+    int o; int f; int r; int g; int b;
     o = (sz - 1) * 12;
-    ColorWC(PAL[o] * hell / 100, PAL[o + 1] * hell / 100, PAL[o + 2] * hell / 100, 0);
+    r = 0; g = 0; b = 0;
+    for (f = 0; f < 4; f++) {
+        r = r + PAL[o + f * 3];
+        g = g + PAL[o + f * 3 + 1];
+        b = b + PAL[o + f * 3 + 2];
+    }
+    /* Mittelwert, davon 5 % der Szenenhelligkeit -> immer dunkler als die Szene selbst */
+    r = (r / 4) * hell / 2000; g = (g / 4) * hell / 2000; b = (b / 4) * hell / 2000;
+    if (r + g + b < 1) { r = 1; g = 1; b = 1; }
+    ColorWC(r, g, b, 0);
     sleep(100);
-    Turn(1);
-    sleep(100);
+    if (lampOn == 0) { Turn(1); sleep(100); }
     Brightness(100);
-    sleep(150);
+    lastPct = 100;
+    sleep(100);
     StreamOn();
-    sleep(250);
+    sleep(150);
 }
 
-/* Szenen-Bild senden: Farben um k weitergedreht, t = 0..255 Ueberblendung zur naechsten Stellung */
-void SendFrame(int sz, int k, int t, int hell, int show) {
+/* Szenen-Bild senden: Farben um k weitergedreht, t = 0..255 Ueberblendung zur naechsten Stellung,
+   pm = Helligkeit in Promille (0..1000) fuer feines Blenden */
+void BuildFrameM(int sz, int k, int t, int pm) {
     int i; int c; int a; int b; int o1; int o2; int n;
-    if (hell < 1) hell = 100;
-    if (hell > 100) hell = 100;
+    if (pm < 0) pm = 0;
+    if (pm > 1000) pm = 1000;
     bytes[0] = 0xBB; bytes[1] = 0; bytes[2] = 2 + 3 * SLOTS; bytes[3] = 0xB0; bytes[4] = 1; bytes[5] = SLOTS;
     n = 6;
     for (i = 0; i < SLOTS; i++) {
@@ -242,11 +273,109 @@ void SendFrame(int sz, int k, int t, int hell, int show) {
         o2 = (sz - 1) * 12 + ((i + k + 1) % 4) * 3;
         for (c = 0; c < 3; c++) {
             a = PAL[o1 + c]; b = PAL[o2 + c];
-            bytes[n] = ((a * (256 - t) + b * t) / 256) * hell / 100;
+            bytes[n] = ((a * (256 - t) + b * t) / 256) * pm / 1000;
             n++;
         }
     }
-    SendRazer(n, show);
+    BuildRazer(n);
+}
+
+void SendFrameM(int sz, int k, int t, int pm, int show) {
+    BuildFrameM(sz, k, t, pm);
+    SendJson(cmdBuf, show);
+}
+
+/* dasselbe mit Helligkeit in Prozent (0..100) */
+void SendFrame(int sz, int k, int t, int hell, int show) {
+    SendFrameM(sz, k, t, hell * 10, show);
+}
+
+/* Szenenhelligkeit aus I3: 0 = Standard 100 % */
+int HellEff(int v) {
+    if (v < 1) return 100;
+    if (v > 100) return 100;
+    return v;
+}
+
+/* Szene von einer Helligkeit zur anderen blenden */
+/* Szene von einer Helligkeit zur anderen blenden (Prozent), eine Verbindung fuer alle Bilder */
+void FadeScene(int sz, int k, int von, int bis) {
+    int i; int h;
+    STREAM* fs;
+    sprintf(streamname, "/dev/udp/%s/4003", ip);
+    fs = stream_create(streamname, 0, 0);
+    if (fs == NULL) return;
+    for (i = 1; i <= FADE_STEPS; i++) {
+        if (bis > von) h = von * 10 + Kurve((bis - von) * 10, i, FADE_STEPS);
+        else           h = bis * 10 + Kurve((von - bis) * 10, FADE_STEPS - i, FADE_STEPS);
+        BuildFrameM(sz, k, 0, h);
+        stream_write(fs, cmdBuf, strlen(cmdBuf));
+        stream_flush(fs);
+        sleep(FADE_MS / FADE_STEPS);
+    }
+    stream_close(fs);
+    setoutputtext(0, cmdBuf);
+}
+
+/* Lampenhelligkeit (Farbe/Weiss) von 'von' nach 'bis' blenden (Prozent, mind. 1) */
+void FadeBright(int von, int bis) {
+    int i; int h;
+    STREAM* fs;
+    sprintf(streamname, "/dev/udp/%s/4003", ip);
+    fs = stream_create(streamname, 0, 0);
+    if (fs == NULL) return;
+    for (i = 1; i <= FADE_STEPS_W; i++) {
+        if (bis > von) h = von + Kurve(bis - von, i, FADE_STEPS_W);
+        else           h = bis + Kurve(von - bis, FADE_STEPS_W - i, FADE_STEPS_W);
+        if (h < 1) h = 1;
+        sprintf(cmdBuf, "{\"msg\":{\"cmd\":\"brightness\",\"data\":{\"value\":%d}}}", h);
+        stream_write(fs, cmdBuf, strlen(cmdBuf));
+        stream_flush(fs);
+        sleep(FADE_MS / FADE_STEPS_W);
+    }
+    stream_close(fs);
+    setoutputtext(0, cmdBuf);
+}
+
+/* Laterne einfarbig / weiss nach I1 - folgt direkt den Werten der Lichtsteuerung.
+   Blendet die Lichtsteuerung, kommen viele kleine Aenderungen: dann nur die
+   Helligkeit nachfuehren; die Farbe nur senden, wenn sie sich wirklich aendert. */
+int curR; int curG; int curB; int curK;
+
+int Abweichung(int a, int b) {
+    if (a > b) return a - b;
+    return b - a;
+}
+
+void ApplyMain(int v) {
+    int t; int r; int g; int b; int kk; int alt;
+    t = Decode(v);
+    alt = lastPct;
+    if (alt < 0) alt = 0;
+    if (lampOn == 0) alt = 0;
+    if (t == 0) {
+        if (lampOn == 1 && alt > SPRUNG) FadeBright(alt, 1);   /* grosser Sprung: ausblenden */
+        if (lampOn == 1 || lastPct != 0) OffDark();          /* mit 1 % aus */
+        lastPct = 0;
+        return;
+    }
+    if (t == 1) { r = 255; g = 255; b = 255; kk = dk; }
+    else        { r = dr;  g = dg;  b = db;  kk = 0; }
+    if (lampOn == 0 || Abweichung(r, curR) > 6 || Abweichung(g, curG) > 6 || Abweichung(b, curB) > 6
+        || Abweichung(kk, curK) > 50) {
+        ColorWC(r, g, b, kk);
+        curR = r; curG = g; curB = b; curK = kk;
+        if (lampOn == 0) sleep(100);
+    }
+    if (lampOn == 0) {                              /* Farbe -> 1 % -> Ein: kein Aufblitzen */
+        Brightness(1);
+        sleep(100);
+        Turn(1);
+        alt = 1;
+    }
+    if (Abweichung(dpct, alt) > SPRUNG) FadeBright(alt, dpct);   /* grosser Sprung: blenden */
+    else if (dpct != lastPct) Brightness(dpct);                   /* kleiner Schritt: folgen */
+    lastPct = dpct;
 }
 
 int ReadIn(int i) {
@@ -268,8 +397,9 @@ int SzeneNr(int v) {
 /* ===== HAUPTSCHLEIFE ============================================ */
 
 int last1; int lastHell; int lastSpeed;
-int szene; int candS; int candCount;
-int k; int phase; int stepMs; int tick; int cur; int dirty;
+int szene; int candS; int rawS; int ruheS;
+int k; int phase; int stepMs; int tick; int cur; int cur2; int dirty; int again;
+int sl; int busy; int refresh; int shown; int sk;
 
 setoutputtext(1, "Start");
 InitSzenen();
@@ -277,43 +407,79 @@ strcpy(ip, IP_ADDRESS);
 sprintf(status, "Skript gestartet, IP %s", ip);
 setoutputtext(1, status);
 
-last1 = -1; szene = 0; candS = -1; candCount = 0;
+last1 = -1; szene = 0; candS = -1; rawS = -1; ruheS = 0;
 lastHell = ReadIn(2); lastSpeed = ReadIn(3);
-k = 0; phase = 0; tick = 0; dirty = 0;
+k = 0; phase = 0; tick = 0; dirty = 0; again = 0; busy = 0; refresh = 0;
+lampOn = 0; lastPct = -1; curR = -1; curG = -1; curB = -1; curK = -1;
+sl = LOOP_MS; shown = 0; sk = 0;
 
 while (1) {
-    /* I2 Farbszene (erst nach 0,5 s Ruhe) - vor I1, damit eine gewaehlte Szene Vorrang hat */
-    cur = SzeneNr(ReadIn(1));
-    if (cur != candS) { candS = cur; candCount = 0; }
-    else if (candCount < 500 / LOOP_MS) candCount++;
-    if (candCount >= 500 / LOOP_MS && cur != szene) {
+    /* I2 Farbszene: erst wenn der genaue Prozentwert 0,5 s stillsteht.
+       Blendet die Lichtsteuerung den Dimmer, aendert er sich laufend und
+       es wird keine Zwischenszene gezeigt. Wird vor I1 ausgewertet. */
+    cur2 = ReadIn(1);
+    if (cur2 != rawS) { rawS = cur2; ruheS = 0; busy = 1000; }
+    else if (ruheS < 500) ruheS = ruheS + sl;
+    cur = SzeneNr(rawS);
+    if (ruheS < 500) candS = -1;                    /* Dimmer laeuft noch */
+    else candS = cur;
+    if (candS >= 0 && cur != szene) {
         sprintf(status, "I2 szene = %d", cur); setoutputtext(1, status);
         if (cur > 0) {
-            if (szene == 0) EnterStream(cur, lastHell);   /* Stream-Modus betreten */
+            if (szene == 0) {                       /* Stream-Modus betreten und einblenden */
+                cur2 = ReadIn(2);
+                if (cur2 > 100) cur2 = 100;
+                lastHell = cur2;
+                EnterStream(cur, HellEff(lastHell));
+                FadeScene(cur, 0, 0, HellEff(lastHell));
+                shown = HellEff(lastHell);
+                again = 1;
+                curR = -1;                          /* Farbe danach neu setzen */
+            }
             szene = cur; k = 0; phase = 0; dirty = 1;
         } else {
+            sk = szene;
             szene = 0;
             if (last1 <= 0) {
-                Turn(0);                            /* direkt aus, ohne Umweg ueber Normallicht */
+                if (shown > 0) FadeScene(sk, k, shown, 0);   /* noch hell: ausblenden */
+                OffDark();                          /* schwarz -> 1 % speichern -> aus */
+                lastPct = 0; shown = 0;
             } else {
                 StreamOff();
+                lampOn = 1; lastPct = -1; curR = -1;
                 ApplyMain(last1);                   /* direkt in die Farbe von I1 */
             }
         }
     }
 
-    /* I1 Laterne - nur wenn keine Szene laeuft oder gerade gewaehlt wird */
+    /* I1 Laterne - folgt direkt der Lichtsteuerung, solange keine Szene laeuft */
     cur = ReadIn(0);
     if (cur != last1) {
-        last1 = cur;
-        sprintf(status, "I1 laterne = %d", cur); setoutputtext(1, status);
-        if (szene == 0 && candS == 0) ApplyMain(cur);
+        busy = 1000;
+        if (szene == 0 && candS == 0) {
+            last1 = cur;
+            ApplyMain(cur);
+            sprintf(status, "I1 laterne = %d", cur); setoutputtext(1, status);
+        } else if (szene > 0) {
+            last1 = cur;                            /* merken fuer spaeter */
+        }                                           /* Szenen-Dimmer laeuft noch: spaeter */
     }
 
-    /* I3 Helligkeit, I4 Farbwechsel */
+    /* I3 Szenenhelligkeit - folgt direkt der Lichtsteuerung (0 = dunkel) */
     cur = ReadIn(2);
     if (cur > 100) cur = 100;
-    if (cur != lastHell) { lastHell = cur; dirty = 1; }
+    if (cur != lastHell) {
+        busy = 1000;
+        if (szene > 0 && Abweichung(cur, shown) > SPRUNG) {
+            FadeScene(szene, k, shown, cur);        /* grosser Sprung: selbst blenden */
+            shown = cur;
+        } else {
+            dirty = 1;                              /* kleiner Schritt: folgen */
+        }
+        lastHell = cur;
+    }
+
+    /* I4 Farbwechsel */
     cur = ReadIn(3);
     if (cur > 100) cur = 100;
     if (cur != lastSpeed) { lastSpeed = cur; dirty = 1; }
@@ -322,16 +488,29 @@ while (1) {
         if (lastSpeed > 0) {
             stepMs = 10500 - lastSpeed * 100;       /* 1 -> 10,4 s, 100 -> 0,5 s je Schritt */
             if (stepMs < 500) stepMs = 500;
-            phase = phase + LOOP_MS;
+            phase = phase + sl;
             if (phase >= stepMs) { phase = 0; k = (k + 1) % 4; }
-            if (dirty || tick % (300 / LOOP_MS + 1) == 0)   /* hoechstens ca. 3 Bilder pro Sekunde */
+            refresh = refresh + sl;
+            if (dirty || refresh >= 300) {          /* hoechstens ca. 3 Bilder pro Sekunde */
                 SendFrame(szene, k, phase * 256 / stepMs, lastHell, dirty);
-        } else if (dirty || tick % (5000 / LOOP_MS) == 0) {   /* stehend: alle 5 s auffrischen */
-            SendFrame(szene, k, 0, lastHell, dirty);
+                shown = lastHell;
+                refresh = 0;
+            }
+        } else {
+            refresh = refresh + sl;
+            if (dirty || refresh >= 5000) {         /* stehend: alle 5 s auffrischen */
+                SendFrame(szene, k, 0, lastHell, dirty);
+                shown = lastHell;
+                refresh = 0;
+            }
         }
-        tick++;
-        if (tick > 30000) tick = 0;
     }
     dirty = 0;
-    sleep(LOOP_MS);
+    if (again == 1) { again = 2; }                  /* naechste Runde: erstes Bild nochmal senden */
+    else if (again == 2) { again = 0; dirty = 1; }
+
+    /* schneller Takt, solange die Lichtsteuerung blendet */
+    if (busy > 0) { sl = FAST_MS; busy = busy - FAST_MS; }
+    else sl = LOOP_MS;
+    sleep(sl);
 }
